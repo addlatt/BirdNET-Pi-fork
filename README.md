@@ -175,6 +175,19 @@ git add -A && git commit -m "message" && git push
 ssh user@birdnet "cd ~/BirdNET-Pi && git pull && make build && sudo systemctl restart birdnet-api"
 ```
 
+### automatic updates
+
+set up once on the pi:
+
+```bash
+bash ~/BirdNET-Pi/deployment/install-maintenance.sh
+```
+
+- every night at 3 AM, `scripts/config/auto_update.sh` pulls `main`, rebuilds the go binaries and web app if their sources changed, and restarts services. failed builds keep the current version, and unhealthy binaries are rolled back
+- system logs are kept across reboots (200 MB cap)
+
+anything merged to `main` is live on the pi by the next morning. update log: `/var/log/birdnet-update.log`
+
 ## api
 
 ### REST endpoints

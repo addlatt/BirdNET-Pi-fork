@@ -70,6 +70,10 @@ git add -A && git commit -m "message" && git push && \
 ssh addlatt@birdnet "cd ~/BirdNET-Pi && git pull && go build -o bin/birdnet-server ./cmd/server && cd web && npm run build && sudo systemctl restart birdnet-api"
 ```
 
+### Automatic nightly deploy
+
+The Pi runs `scripts/config/auto_update.sh` at 3 AM: it fast-forwards to `origin/main`, rebuilds the Go binaries and web app if their sources changed, and restarts services. Merging to `main` therefore deploys to the Pi. Install or repair the job with `deployment/install-maintenance.sh`; the log is `/var/log/birdnet-update.log`.
+
 ## Pi Access
 
 ```bash
