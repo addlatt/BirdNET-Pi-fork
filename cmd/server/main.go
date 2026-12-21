@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -229,7 +230,8 @@ func main() {
 
 	// Create server
 	server := &http.Server{
-		Addr:         ":" + port,
+		// Reached through Caddy, which enforces the web password
+		Addr:         net.JoinHostPort(getEnv("LISTEN_ADDR", "127.0.0.1"), port),
 		Handler:      r,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,

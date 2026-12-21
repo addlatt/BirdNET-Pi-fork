@@ -133,6 +133,7 @@ sudo journalctl -u birdnet-api -f
 | Variable | Default | Description |
 |----------|---------|-------------|
 | PORT | 8080 | Go API server port |
+| LISTEN_ADDR | 127.0.0.1 | Address the API listens on; keep it local so Caddy can enforce the password |
 | DB_PATH | data/db/birds.db | Path to SQLite database |
 | ML_SERVICE_URL | http://127.0.0.1:8001 | Python ML service URL |
 | STATIC_DIR | web/dist | Path to Preact build output |
