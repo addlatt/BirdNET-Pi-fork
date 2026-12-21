@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 	"github.com/gorilla/websocket"
 )
 
@@ -72,7 +73,8 @@ func (h *Handlers) StreamLogs(w http.ResponseWriter, r *http.Request) {
 		"-o", "short",
 		"-f", // Follow
 		"-u", "birdnet_analysis",
-		"-u", "birdnet_recording",
+		"-u", systemd.Recording,
+		"-u", systemd.CustomRecording,
 	)
 
 	stdout, err := cmd.StdoutPipe()
@@ -223,7 +225,8 @@ func (h *Handlers) GetRecentLogs(w http.ResponseWriter, r *http.Request) {
 		"-n", lines,
 		"--no-pager",
 		"-u", "birdnet_analysis",
-		"-u", "birdnet_recording",
+		"-u", systemd.Recording,
+		"-u", systemd.CustomRecording,
 	)
 
 	output, err := cmd.Output()

@@ -105,6 +105,7 @@ curl http://localhost:8080/api/system/status
 - `internal/monitor/` - Memory monitoring
 - `internal/recording/` - Audio recording (RTSP, microphone, time-windowed)
 - `internal/scheduler/` - Task scheduling and execution
+- `internal/systemd/` - Service names and control via `systemctl` + polkit (sudo is blocked by `NoNewPrivileges`); keep `deployment/birdnet-services.rules` in sync
 - `internal/tasks/` - Background task definitions
 - `internal/testutil/` - Shared test helpers
 - `internal/ws/` - WebSocket hub and client management

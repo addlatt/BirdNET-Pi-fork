@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 )
 
 const (
@@ -249,16 +252,16 @@ func (m *Manager) GetAvailableTimezones() []string {
 // RestartServices restarts the specified services.
 func (m *Manager) RestartServices(services []string) error {
 	for _, svc := range services {
-		if err := exec.Command("sudo", "systemctl", "restart", svc).Run(); err != nil {
+		if err := systemd.Run(context.Background(), "restart", svc); err != nil {
 			return fmt.Errorf("failed to restart %s: %w", svc, err)
 		}
 	}
 	return nil
 }
 
-// RestartAllServices runs the main restart script.
+// RestartAllServices restarts every enabled BirdNET-Pi service.
 func (m *Manager) RestartAllServices() error {
-	return exec.Command("sudo", "restart_services.sh").Run()
+	return systemd.RestartAll(context.Background())
 }
 
 // newConfigWithDefaults creates a new Config with default values from the schema.
@@ -451,7 +454,7 @@ func (m *Manager) determineRestarts(changed []string) []string {
 
 		// Recording-related changes
 		case "REC_CARD", "CHANNELS", "RECORDING_LENGTH", "LogLevel_BirdnetRecordingService":
-			restarts["birdnet_recording.service"] = true
+			restarts[systemd.ActiveRecorder(context.Background())] = true
 
 		// Analysis-related changes
 		case "MODEL", "CONFIDENCE", "SENSITIVITY", "OVERLAP", "PRIVACY_THRESHOLD",

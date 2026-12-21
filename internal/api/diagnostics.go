@@ -224,7 +224,7 @@ func (h *Handlers) SystemDiagnostics(w http.ResponseWriter, r *http.Request) {
 
 	// Get service status
 	services := []string{
-		"caddy", "birdnet_analysis", "birdnet_log", "birdnet_recording",
+		"caddy", "birdnet_analysis", "birdnet-recording",
 		"birdnet_stats", "chart_viewer", "extraction", "web_terminal",
 		"spectrogram_viewer", "livestream",
 	}
@@ -341,7 +341,7 @@ func (h *Handlers) DumpLogs(w http.ResponseWriter, r *http.Request) {
 
 	// Add service logs
 	services := []string{
-		"birdnet_analysis", "birdnet_recording", "birdnet_log",
+		"birdnet_analysis", "birdnet-recording",
 		"chart_viewer", "spectrogram_viewer", "livestream",
 	}
 
