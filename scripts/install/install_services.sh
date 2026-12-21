@@ -414,14 +414,6 @@ EOF
   systemctl enable livestream.service
 }
 
-install_cleanup_cron() {
-  sed "s/\$USER/$USER/g" $my_dir/templates/cleanup.cron >> /etc/crontab
-}
-
-install_weekly_cron() {
-  sed "s/\$USER/$USER/g" $my_dir/templates/weekly_report.cron >> /etc/crontab
-}
-
 install_automatic_update_cron() {
   sed "s/\$USER/$USER/g" $my_dir/templates/automatic_update.cron >> /etc/crontab
 }
@@ -458,8 +450,6 @@ install_services() {
   install_gotty_terminal
   install_livestream_service
   install_birdnet_mount
-  install_cleanup_cron
-  install_weekly_cron
   install_automatic_update_cron
   increase_caddy_timeout
 

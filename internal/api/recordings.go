@@ -1,17 +1,22 @@
 package api
 
 import (
-	"bufio"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	db "github.com/birdnet-pi/birdnet/internal/db/generated"
+	"github.com/birdnet-pi/birdnet/internal/locks"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -337,7 +342,11 @@ func (h *Handlers) ListRecordingsBySpecies(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Load exclusion list
-	exclusions := h.loadExclusionList()
+	exclusions, err := locks.Load(h.dataDir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	// Build response
 	files := make([]RecordingFile, 0, len(detections))
@@ -415,180 +424,143 @@ func (h *Handlers) ListRecordingsBySpecies(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// recording locates a detection's files. Everything comes from the database,
+// found by the unique file name, so requests cannot name arbitrary paths.
+type recording struct {
+	date, comName, fileName string
+}
+
+// relPath is relative to By_Date, as used in URLs and the lock list.
+func (rec recording) relPath() string {
+	return rec.date + "/" + sanitizeForFilesystem(rec.comName) + "/" + rec.fileName
+}
+
+func (h *Handlers) byDateDir() string {
+	return filepath.Join(h.birdsongsDir, "Extracted", "By_Date")
+}
+
+// audioPath and shiftedPath return where a recording's files are stored. The
+// spectrogram is the audio path plus ".png".
+func (h *Handlers) audioPath(rec recording) string {
+	return filepath.Join(h.byDateDir(), rec.relPath())
+}
+
+func (h *Handlers) shiftedPath(rec recording) string {
+	return filepath.Join(h.byDateDir(), "shifted", rec.relPath())
+}
+
+// findRecording looks up a recording by file name.
+func (h *Handlers) findRecording(ctx context.Context, fileName string) (recording, error) {
+	rec := recording{fileName: fileName}
+	// CAST keeps the driver from turning the date into a timestamp
+	err := h.db.Conn().QueryRowContext(ctx,
+		`SELECT CAST(Date AS TEXT), Com_Name FROM detections WHERE File_Name = ? LIMIT 1`, fileName,
+	).Scan(&rec.date, &rec.comName)
+	return rec, err
+}
+
+// recordingFromURL finds the recording named in the request, or writes an error.
+func (h *Handlers) recordingFromURL(w http.ResponseWriter, r *http.Request) (recording, bool) {
+	fileName := chi.URLParam(r, "filename")
+	if decoded, err := url.PathUnescape(fileName); err == nil {
+		fileName = decoded
+	}
+	rec, err := h.findRecording(r.Context(), fileName)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Recording not found: "+fileName)
+		return rec, false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Database error: "+err.Error())
+		return rec, false
+	}
+	return rec, true
+}
+
+// removeFiles deletes a recording's audio, spectrogram and shifted copy.
+func (h *Handlers) removeFiles(rec recording) (removed int, err error) {
+	audio, shifted := h.audioPath(rec), h.shiftedPath(rec)
+	for _, path := range []string{audio, audio + ".png", shifted} {
+		removeErr := os.Remove(path)
+		if removeErr == nil {
+			removed++
+		} else if !os.IsNotExist(removeErr) {
+			err = errors.Join(err, removeErr)
+		}
+	}
+	return removed, err
+}
+
 // DeleteRecording handles POST /api/recordings/{date}/{species}/{filename}/delete requests.
-// Deletes a recording file and its database entry.
+// Deletes a recording's files and its database entry.
 func (h *Handlers) DeleteRecording(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	date := chi.URLParam(r, "date")
-	species := chi.URLParam(r, "species")
-	filename := chi.URLParam(r, "filename")
-
-	if date == "" || species == "" || filename == "" {
-		writeError(w, http.StatusBadRequest, "Missing date, species, or filename")
+	rec, ok := h.recordingFromURL(w, r)
+	if !ok {
 		return
 	}
-
-	// Decode URL-encoded filename
-	decodedFilename, err := url.QueryUnescape(filename)
-	if err != nil {
-		decodedFilename = filename
-	}
-
-	// Build file path
-	comNameDir := strings.ReplaceAll(species, " ", "_")
-	comNameDir = strings.ReplaceAll(comNameDir, "'", "")
-	extractedDir := filepath.Join(h.birdsongsDir, "Extracted", "By_Date")
-	audioPath := filepath.Join(extractedDir, date, comNameDir, decodedFilename)
-	spectroPath := audioPath + ".png"
-
-	// Delete audio file
-	if err := os.Remove(audioPath); err != nil && !os.IsNotExist(err) {
-		writeError(w, http.StatusInternalServerError, "Failed to delete audio file: "+err.Error())
+	if _, err := h.removeFiles(rec); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to delete recording: "+err.Error())
 		return
 	}
-
-	// Delete spectrogram file
-	_ = os.Remove(spectroPath)
-
-	// Delete shifted version if it exists
-	shiftedDir := filepath.Join(extractedDir, "shifted")
-	shiftedPath := filepath.Join(shiftedDir, date, comNameDir, decodedFilename)
-	_ = os.Remove(shiftedPath)
-
-	// Delete from database
-	err = h.db.Queries.DeleteDetectionByFileName(ctx, decodedFilename)
-	if err != nil {
-		// Don't fail if DB delete fails - file is already deleted
-		// Log the error in production
+	if err := h.db.Writer.DeleteDetectionByFileName(r.Context(), rec.fileName); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to delete detection: "+err.Error())
+		return
 	}
-
-	// Remove from exclusion list if present
-	h.removeFromExclusionList(date + "/" + comNameDir + "/" + decodedFilename)
-
+	if err := locks.Set(h.dataDir, rec.relPath(), false); err != nil {
+		log.Printf("Failed to unlock deleted recording: %v", err)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // ChangeRecordingIdentification handles POST /api/recordings/{date}/{species}/{filename}/change requests.
 // Changes the species identification of a recording.
 func (h *Handlers) ChangeRecordingIdentification(w http.ResponseWriter, r *http.Request) {
-	date := chi.URLParam(r, "date")
-	species := chi.URLParam(r, "species")
-	filename := chi.URLParam(r, "filename")
-
-	if date == "" || species == "" || filename == "" {
-		writeError(w, http.StatusBadRequest, "Missing date, species, or filename")
-		return
-	}
-
 	var req ChangeIdentificationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-
-	if req.NewSpecies == "" {
-		writeError(w, http.StatusBadRequest, "new_species is required")
+	rec, ok := h.recordingFromURL(w, r)
+	if !ok {
 		return
 	}
-
-	// Decode URL-encoded filename
-	decodedFilename, err := url.QueryUnescape(filename)
-	if err != nil {
-		decodedFilename = filename
-	}
-
-	// Build the full filename path
-	comNameDir := strings.ReplaceAll(species, " ", "_")
-	comNameDir = strings.ReplaceAll(comNameDir, "'", "")
-	oldFilename := date + "/" + comNameDir + "/" + decodedFilename
-
-	// Call the birdnet_changeidentification.sh script
-	scriptPath := filepath.Join(h.scriptsDir, "birdnet_changeidentification.sh")
-	if _, err := os.Stat(scriptPath); os.IsNotExist(err) {
-		// Try alternate location
-		scriptPath = filepath.Join(h.scriptsDir, "tools", "birdnet_changeidentification.sh")
-	}
-
-	cmd := exec.Command(scriptPath, decodedFilename, req.NewSpecies, "log_errors")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to change identification: "+string(output))
+	if _, status, err := h.reclassify(r.Context(), rec, req.NewSpecies); err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
-
-	// Update exclusion list if needed (move entry to new species)
-	h.updateExclusionListForRename(oldFilename, req.NewSpecies)
-
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // ToggleRecordingLock handles POST /api/recordings/{date}/{species}/{filename}/lock requests.
-// Toggles the purge exclusion status of a recording.
+// Toggles whether a recording is protected from automatic cleanup.
 func (h *Handlers) ToggleRecordingLock(w http.ResponseWriter, r *http.Request) {
-	date := chi.URLParam(r, "date")
-	species := chi.URLParam(r, "species")
-	filename := chi.URLParam(r, "filename")
-
-	if date == "" || species == "" || filename == "" {
-		writeError(w, http.StatusBadRequest, "Missing date, species, or filename")
+	rec, ok := h.recordingFromURL(w, r)
+	if !ok {
 		return
 	}
-
-	// Decode URL-encoded filename
-	decodedFilename, err := url.QueryUnescape(filename)
+	list, err := locks.Load(h.dataDir)
+	if err == nil {
+		err = locks.Set(h.dataDir, rec.relPath(), !list[rec.relPath()])
+	}
 	if err != nil {
-		decodedFilename = filename
+		writeError(w, http.StatusInternalServerError, "Failed to save lock: "+err.Error())
+		return
 	}
-
-	// Build file path
-	comNameDir := strings.ReplaceAll(species, " ", "_")
-	comNameDir = strings.ReplaceAll(comNameDir, "'", "")
-	filePath := date + "/" + comNameDir + "/" + decodedFilename
-
-	// Check current lock status and toggle
-	exclusions := h.loadExclusionList()
-	isLocked := exclusions[filePath]
-
-	if isLocked {
-		// Remove from exclusion list
-		h.removeFromExclusionList(filePath)
-	} else {
-		// Add to exclusion list
-		h.addToExclusionList(filePath)
-	}
-
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status":    "ok",
-		"is_locked": !isLocked,
+		"is_locked": !list[rec.relPath()],
 	})
 }
 
 // ToggleRecordingShift handles POST /api/recordings/{date}/{species}/{filename}/shift requests.
 // Creates or removes a frequency-shifted version of the recording.
 func (h *Handlers) ToggleRecordingShift(w http.ResponseWriter, r *http.Request) {
-	date := chi.URLParam(r, "date")
-	species := chi.URLParam(r, "species")
-	filename := chi.URLParam(r, "filename")
-
-	if date == "" || species == "" || filename == "" {
-		writeError(w, http.StatusBadRequest, "Missing date, species, or filename")
+	rec, ok := h.recordingFromURL(w, r)
+	if !ok {
 		return
 	}
-
-	// Decode URL-encoded filename
-	decodedFilename, err := url.QueryUnescape(filename)
-	if err != nil {
-		decodedFilename = filename
-	}
-
-	// Build paths
-	comNameDir := strings.ReplaceAll(species, " ", "_")
-	comNameDir = strings.ReplaceAll(comNameDir, "'", "")
-	extractedDir := filepath.Join(h.birdsongsDir, "Extracted", "By_Date")
-	sourcePath := filepath.Join(extractedDir, date, comNameDir, decodedFilename)
-	shiftedDir := filepath.Join(extractedDir, "shifted", date, comNameDir)
-	shiftedPath := filepath.Join(shiftedDir, decodedFilename)
+	sourcePath, shiftedPath := h.audioPath(rec), h.shiftedPath(rec)
+	shiftedDir := filepath.Dir(shiftedPath)
 
 	// Check if shifted version exists
 	isShifted := fileExists(shiftedPath)
@@ -650,18 +622,23 @@ func (h *Handlers) ToggleRecordingShift(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status":      "ok",
 		"is_shifted":  true,
-		"shifted_url": "/By_Date/shifted/" + date + "/" + comNameDir + "/" + url.PathEscape(decodedFilename),
+		"shifted_url": "/By_Date/shifted/" + rec.date + "/" + sanitizeForFilesystem(rec.comName) + "/" + url.PathEscape(rec.fileName),
 	})
 }
 
 // GetExclusionList handles GET /api/recordings/exclusions requests.
 // Returns the list of files excluded from purge.
 func (h *Handlers) GetExclusionList(w http.ResponseWriter, r *http.Request) {
-	exclusions := h.loadExclusionListSlice()
-
-	if exclusions == nil {
-		exclusions = []string{}
+	list, err := locks.Load(h.dataDir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	exclusions := make([]string, 0, len(list))
+	for path := range list {
+		exclusions = append(exclusions, path)
+	}
+	sort.Strings(exclusions)
 
 	writeJSON(w, http.StatusOK, ExclusionListResponse{
 		Exclusions: exclusions,
@@ -672,138 +649,6 @@ func (h *Handlers) GetExclusionList(w http.ResponseWriter, r *http.Request) {
 // =============================================================================
 // Helper Functions
 // =============================================================================
-
-// exclusionListPath returns the path to the disk check exclusion file.
-func (h *Handlers) exclusionListPath() string {
-	return filepath.Join(h.scriptsDir, "disk_check_exclude.txt")
-}
-
-// loadExclusionList loads the exclusion list as a map for fast lookup.
-func (h *Handlers) loadExclusionList() map[string]bool {
-	exclusions := make(map[string]bool)
-	path := h.exclusionListPath()
-
-	file, err := os.Open(path)
-	if err != nil {
-		return exclusions
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
-			// Remove .png suffix if present (we store without it)
-			line = strings.TrimSuffix(line, ".png")
-			exclusions[line] = true
-		}
-	}
-
-	return exclusions
-}
-
-// loadExclusionListSlice loads the exclusion list as a slice.
-func (h *Handlers) loadExclusionListSlice() []string {
-	var exclusions []string
-	path := h.exclusionListPath()
-
-	file, err := os.Open(path)
-	if err != nil {
-		return exclusions
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasSuffix(line, ".png") {
-			exclusions = append(exclusions, line)
-		}
-	}
-
-	return exclusions
-}
-
-// addToExclusionList adds a file path to the exclusion list.
-func (h *Handlers) addToExclusionList(filePath string) error {
-	path := h.exclusionListPath()
-
-	// Ensure file exists with headers
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if err := os.WriteFile(path, []byte("##start\n##end\n"), 0644); err != nil {
-			return err
-		}
-	}
-
-	// Append to file
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	// Add both the audio file and its spectrogram
-	_, err = f.WriteString(filePath + "\n" + filePath + ".png\n")
-	return err
-}
-
-// removeFromExclusionList removes a file path from the exclusion list.
-func (h *Handlers) removeFromExclusionList(filePath string) error {
-	path := h.exclusionListPath()
-
-	// Read current content
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-
-	lines := strings.Split(string(content), "\n")
-	var newLines []string
-
-	for _, line := range lines {
-		trimmedLine := strings.TrimSpace(line)
-		// Skip lines matching the file path or its spectrogram
-		if trimmedLine != filePath && trimmedLine != filePath+".png" {
-			newLines = append(newLines, line)
-		}
-	}
-
-	return os.WriteFile(path, []byte(strings.Join(newLines, "\n")), 0644)
-}
-
-// updateExclusionListForRename updates the exclusion list when a file is renamed.
-func (h *Handlers) updateExclusionListForRename(oldPath, newSpecies string) error {
-	path := h.exclusionListPath()
-
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-
-	// Parse old path to get components
-	parts := strings.Split(oldPath, "/")
-	if len(parts) < 3 {
-		return nil
-	}
-	date := parts[0]
-	filename := parts[2]
-
-	// Build new path
-	newComNameDir := strings.ReplaceAll(newSpecies, " ", "_")
-	newComNameDir = strings.ReplaceAll(newComNameDir, "'", "")
-	// Extract common name from the "Scientific Name_Common Name" format
-	if idx := strings.Index(newSpecies, "_"); idx > 0 {
-		newComNameDir = strings.ReplaceAll(newSpecies[idx+1:], " ", "_")
-		newComNameDir = strings.ReplaceAll(newComNameDir, "'", "")
-	}
-	newPath := date + "/" + newComNameDir + "/" + filename
-
-	// Replace old path with new path
-	newContent := strings.ReplaceAll(string(content), oldPath, newPath)
-	newContent = strings.ReplaceAll(newContent, oldPath+".png", newPath+".png")
-
-	return os.WriteFile(path, []byte(newContent), 0644)
-}
 
 // fileExists checks if a file exists.
 func fileExists(path string) bool {

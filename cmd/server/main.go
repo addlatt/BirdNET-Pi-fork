@@ -16,6 +16,7 @@ import (
 	"github.com/birdnet-pi/birdnet/internal/config"
 	"github.com/birdnet-pi/birdnet/internal/db"
 	"github.com/birdnet-pi/birdnet/internal/images"
+	"github.com/birdnet-pi/birdnet/internal/locks"
 	"github.com/birdnet-pi/birdnet/internal/mlclient"
 	"github.com/birdnet-pi/birdnet/internal/monitor"
 	"github.com/birdnet-pi/birdnet/internal/scheduler"
@@ -73,6 +74,10 @@ func main() {
 	// CORS middleware
 	r.Use(corsMiddleware)
 	r.Use(api.RequireSameOrigin)
+
+	if err := locks.Migrate(scriptsDir, dataDir); err != nil {
+		log.Printf("Warning: Failed to move the recording lock list: %v", err)
+	}
 
 	// Initialize API handlers
 	handlers := api.NewHandlers(database, hub, memMonitor, mlClient, configMgr, scriptsDir, dataDir, birdsongsDir, homeDir)

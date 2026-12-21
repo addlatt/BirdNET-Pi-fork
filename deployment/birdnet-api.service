@@ -18,12 +18,9 @@ Environment="CONFIG_PATH=%HOME%/BirdNET-Pi/birdnet.conf"
 
 ExecStart=%HOME%/BirdNET-Pi/bin/birdnet-server
 
-# Restart policy with rate limiting (prevents restart storms)
+# Always restart
 Restart=always
 RestartSec=5
-# Allow max 5 restarts in 60 seconds, then stop trying
-StartLimitIntervalSec=60
-StartLimitBurst=5
 
 # Watchdog: systemd will restart if server doesn't respond
 # (requires Go server to implement sd_notify - optional enhancement)
@@ -35,6 +32,8 @@ ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
 ReadWritePaths=%HOME%/BirdNET-Pi
+# To delete and correct recordings
+ReadWritePaths=-%HOME%/BirdSongs
 
 # Logging
 StandardOutput=journal

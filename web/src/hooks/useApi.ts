@@ -23,6 +23,7 @@ import type {
   SpeciesListsResponse,
   SpeciesListType,
   LabelsResponse,
+  ModelLabel,
   SpeciesCountResponse,
   DeleteSpeciesResponse,
   SpectrogramInfoResponse,
@@ -335,6 +336,14 @@ export async function updateSpeciesList(listType: SpeciesListType, species: stri
  */
 export async function fetchLabels(): Promise<LabelsResponse> {
   return apiFetch<LabelsResponse>(`${API_BASE}/labels`);
+}
+
+/**
+ * Fetch every species the model can identify.
+ * GET /api/labels/model
+ */
+export async function fetchModelLabels(): Promise<{ labels: ModelLabel[] }> {
+  return apiFetch<{ labels: ModelLabel[] }>(`${API_BASE}/labels/model`);
 }
 
 // =============================================================================

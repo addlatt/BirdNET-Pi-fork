@@ -342,6 +342,13 @@ export interface LabelsResponse {
   total: number;
 }
 
+/** A species the model can identify; `full` is "Scientific Name_Common Name" */
+export interface ModelLabel {
+  scientific_name: string;
+  common_name: string;
+  full: string;
+}
+
 /** Response from GET /api/species/{name}/count */
 export interface SpeciesCountResponse {
   detection_count: number;

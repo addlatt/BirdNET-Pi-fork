@@ -15,11 +15,9 @@ Environment="XDG_RUNTIME_DIR=/run/user/%UID%"
 
 ExecStart=%HOME%/BirdNET-Pi/bin/birdnet-recording --mode custom
 
-# Restart policy with rate limiting (prevents restart storms)
+# Always restart, however often it fails, so recording never stops for good
 Restart=always
 RestartSec=3
-StartLimitIntervalSec=60
-StartLimitBurst=5
 
 # Security hardening
 NoNewPrivileges=yes

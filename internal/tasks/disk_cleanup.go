@@ -2,12 +2,10 @@
 package tasks
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/birdnet-pi/birdnet/internal/config"
+	"github.com/birdnet-pi/birdnet/internal/locks"
 )
 
 // DiskCleanupTask monitors disk usage and purges old recordings when threshold is exceeded.
@@ -133,14 +132,10 @@ func (t *DiskCleanupTask) getDiskUsage(path string) (int, error) {
 func (t *DiskCleanupTask) purgeOldRecordings(ctx context.Context) error {
 	byDateDir := filepath.Join(t.extractedDir, "By_Date")
 
-	// Load exclude list
-	excludeList := t.loadExcludeList()
-
-	// Check if exclude list is properly set up (contains ##start marker)
-	excludeListPath := filepath.Join(t.dataDir, "disk_check_exclude.txt")
-	if !t.hasStartMarker(excludeListPath) {
-		log.Printf("Disk cleanup: exclude list missing ##start marker, skipping purge")
-		return nil
+	// Without a trustworthy lock list, delete nothing
+	locked, err := locks.Load(t.dataDir)
+	if err != nil {
+		return err
 	}
 
 	// Get all files
@@ -173,7 +168,7 @@ func (t *DiskCleanupTask) purgeOldRecordings(ctx context.Context) error {
 	// Sort files by path (which includes date)
 	sort.Strings(files)
 
-	deleted := 0
+	deleted, failed := 0, 0
 	for _, file := range files {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -183,23 +178,31 @@ func (t *DiskCleanupTask) purgeOldRecordings(ctx context.Context) error {
 			break
 		}
 
-		// Check if file is excluded
-		relPath := strings.TrimPrefix(file, byDateDir+"/")
-		if excludeList[relPath] {
+		if locked[strings.TrimPrefix(file, byDateDir+"/")] {
 			continue
 		}
 
 		if err := os.Remove(file); err != nil {
-			log.Printf("Disk cleanup: failed to remove %s: %v", file, err)
+			if failed == 0 {
+				log.Printf("Disk cleanup: failed to remove %s: %v", file, err)
+			}
+			failed++
 			continue
+		}
+		// The spectrogram takes more space than the audio
+		if err := os.Remove(file + ".png"); err != nil && !os.IsNotExist(err) {
+			log.Printf("Disk cleanup: failed to remove spectrogram: %v", err)
 		}
 		deleted++
 	}
 
-	log.Printf("Disk cleanup: deleted %d files", deleted)
+	log.Printf("Disk cleanup: deleted %d recordings, %d failed", deleted, failed)
+	if failed > 0 && deleted == 0 {
+		return fmt.Errorf("could not delete any of %d recordings", failed)
+	}
 
-	// Clean up empty directories older than 90 days
-	t.removeEmptyDirs(ctx, filepath.Dir(t.extractedDir))
+	// Clean up empty date and species directories older than 90 days. Other
+	// services expect folders such as Processed to exist even when empty.
 	t.removeEmptyDirs(ctx, byDateDir)
 
 	return nil
@@ -249,45 +252,6 @@ func (t *DiskCleanupTask) countSpeciesDirs(byDateDir string) (int, error) {
 	})
 
 	return len(speciesDirs), err
-}
-
-// loadExcludeList loads the file exclusion list.
-func (t *DiskCleanupTask) loadExcludeList() map[string]bool {
-	excludeList := make(map[string]bool)
-
-	excludePath := filepath.Join(t.dataDir, "disk_check_exclude.txt")
-	file, err := os.Open(excludePath)
-	if err != nil {
-		return excludeList
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
-			excludeList[line] = true
-		}
-	}
-
-	return excludeList
-}
-
-// hasStartMarker checks if the exclude list has the ##start marker.
-func (t *DiskCleanupTask) hasStartMarker(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		if strings.TrimSpace(scanner.Text()) == "##start" {
-			return true
-		}
-	}
-	return false
 }
 
 // removeEmptyDirs removes empty directories.
@@ -341,6 +305,5 @@ func (t *DiskCleanupTask) removeProcessedFiles(ctx context.Context) error {
 
 // stopCoreServices stops the BirdNET core services.
 func (t *DiskCleanupTask) stopCoreServices(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "/usr/local/bin/stop_core_services.sh")
-	return cmd.Run()
+	return NewStopCoreServicesTask().Run(ctx)
 }

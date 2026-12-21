@@ -101,6 +101,7 @@ curl http://localhost:8080/api/system/status
 - `internal/config/` - INI config file management
 - `internal/db/` - SQLite queries (sqlc generated)
 - `internal/images/` - Bird image fetching and caching
+- `internal/locks/` - Recordings protected from cleanup (`data/disk_check_exclude.txt`)
 - `internal/mlclient/` - Python ML service client
 - `internal/monitor/` - Memory monitoring
 - `internal/recording/` - Audio recording (RTSP, microphone, time-windowed)
@@ -332,7 +333,7 @@ CREATE TABLE detections (
 );
 ```
 
-**Note:** Go server has read-only access. Python analysis daemon writes detections.
+**Note:** The Python analysis daemon writes detections. The Go server reads, and writes only user edits (deleting or correcting detections) through `db.Writer`.
 
 ## Adding New Features
 
@@ -386,7 +387,7 @@ ssh addlatt@birdnet "cd ~/BirdNET-Pi && git pull && go build -o bin/birdnet-serv
 
 ## Branch
 
-Active development branch: `ralph-1`
+Branch from `main` and open a PR; merging deploys to the Pi overnight.
 
 ## Ralph Loop (Autonomous Development)
 
