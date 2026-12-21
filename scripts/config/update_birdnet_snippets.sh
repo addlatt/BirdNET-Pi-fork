@@ -237,13 +237,11 @@ if [ -L /usr/local/bin/birdnet_analysis.sh ];then
   rm -f /usr/local/bin/birdnet_analysis.sh
 fi
 
-# Clean state and update cron if all scripts are not installed
-if [ "$(grep -o "#birdnet" /etc/crontab | wc -l)" -lt 6 ]; then
-  sudo sed -i '/birdnet/,+1d' /etc/crontab
-  sed "s/\$USER/$USER/g" "$HOME"/BirdNET-Pi/templates/cleanup.cron >> /etc/crontab
-  sed "s/\$USER/$USER/g" "$HOME"/BirdNET-Pi/templates/weekly_report.cron >> /etc/crontab
-  sed "s/\$USER/$USER/g" "$HOME"/BirdNET-Pi/templates/automatic_update.cron >> /etc/crontab
-fi
+# Remove retired cron jobs and their "#birdnet" markers; the Go scheduler runs
+# these tasks now
+for job in cleanup disk_check disk_species_clean weekly_report; do
+  sed -i "/^#birdnet\$/{N;\\|/usr/local/bin/$job\\.sh|d}" /etc/crontab
+done
 
 set +x
 AUTH=$(grep basicauth /etc/caddy/Caddyfile)

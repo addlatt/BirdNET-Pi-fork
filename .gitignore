@@ -124,3 +124,20 @@ Thumbs.db
 # Build binaries
 birdnet-server
 birdnet-server-*
+
+# -----------------------------------------------------------------------------
+# Created on the Pi
+# -----------------------------------------------------------------------------
+/bin/
+web/dist.prev/
+web/dist.new/
+data/db/*.db-*
+data/labels.txt
+data/disk_check_exclude.txt
+data/species_lists/confirmed_species_list.txt
+scripts/confirmed_species_list.txt
+model/labels_flickr.txt
+/installation-*.txt
+/requirements_custom.txt
+/tflite_runtime-*.whl
+templates/*.mount

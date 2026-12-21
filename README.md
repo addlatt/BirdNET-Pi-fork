@@ -147,7 +147,7 @@ sudo journalctl -u birdnet-api -f
 sudo systemctl restart birdnet-api spectrogram_viewer livestream
 ```
 
-the go server auto-restarts if it crashes. rate limited to 5 restarts per minute.
+the go server auto-restarts if it crashes.
 
 ## development
 

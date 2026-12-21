@@ -15,7 +15,13 @@ sudo journalctl --flush
 
 echo "Allowing the web server to control BirdNET services, power and the clock..."
 sudo install -m 644 "$REPO"/deployment/birdnet-{enable,disable}@.service /etc/systemd/system/
+for unit in birdnet-api birdnet-recording birdnet-custom-recording; do
+  [ -e "/etc/systemd/system/$unit.service" ] || continue
+  sed -e "s|%USER%|$(id -un)|g" -e "s|%HOME%|$HOME|g" -e "s|%UID%|$(id -u)|g" "$REPO/deployment/$unit.service" |
+    sudo install -m 644 /dev/stdin "/etc/systemd/system/$unit.service"
+done
 sudo systemctl daemon-reload
+sudo systemctl try-restart birdnet-api
 sed "s/%USER%/$(id -un)/" "$REPO/deployment/birdnet-services.rules" |
   sudo install -D -m 644 /dev/stdin /etc/polkit-1/rules.d/50-birdnet-services.rules
 

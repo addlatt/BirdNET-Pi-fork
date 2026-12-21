@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/birdnet-pi/birdnet/internal/config"
+	"github.com/birdnet-pi/birdnet/internal/locks"
 )
 
 // SpeciesCleanupTask maintains a maximum number of files per species.
@@ -76,7 +76,10 @@ func (t *SpeciesCleanupTask) Run(ctx context.Context) error {
 		len(species), maxFilesPerSpecies)
 
 	// Load exclude list
-	excludeList := t.loadExcludeList()
+	excludeList, err := locks.Load(t.dataDir)
+	if err != nil {
+		return err
+	}
 
 	// Calculate dates to protect (last 7 days)
 	protectedDates := t.getProtectedDates()
@@ -315,26 +318,4 @@ func (t *SpeciesCleanupTask) isProtectedDate(path string, protectedDates map[str
 	}
 
 	return false
-}
-
-// loadExcludeList loads the file exclusion list.
-func (t *SpeciesCleanupTask) loadExcludeList() map[string]bool {
-	excludeList := make(map[string]bool)
-
-	excludePath := filepath.Join(t.dataDir, "disk_check_exclude.txt")
-	file, err := os.Open(excludePath)
-	if err != nil {
-		return excludeList
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
-			excludeList[line] = true
-		}
-	}
-
-	return excludeList
 }

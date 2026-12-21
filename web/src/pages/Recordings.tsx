@@ -9,9 +9,10 @@ import {
   changeRecordingIdentification,
   toggleRecordingLock,
   toggleRecordingShift,
-  fetchLabels,
+  fetchModelLabels,
 } from '../hooks/useApi';
 import type {
+  ModelLabel,
   RecordingSpecies,
   RecordingFile,
   ListRecordingSpeciesParams,
@@ -44,7 +45,7 @@ export function Recordings(): JSX.Element {
   const [dates, setDates] = useState<string[]>([]);
   const [species, setSpecies] = useState<RecordingSpecies[]>([]);
   const [files, setFiles] = useState<RecordingFile[]>([]);
-  const [labels, setLabels] = useState<string[]>([]);
+  const [labels, setLabels] = useState<ModelLabel[]>([]);
 
   // UI state
   const [loading, setLoading] = useState(false);
@@ -66,7 +67,7 @@ export function Recordings(): JSX.Element {
   useEffect(() => {
     async function loadLabels() {
       try {
-        const data = await fetchLabels();
+        const data = await fetchModelLabels();
         setLabels(data.labels || []);
       } catch {
         // Ignore errors - labels are optional
@@ -266,7 +267,7 @@ export function Recordings(): JSX.Element {
 
   // Filter labels for the modal
   const filteredLabels = searchFilter
-    ? labels.filter((l) => l.toLowerCase().includes(searchFilter.toLowerCase()))
+    ? labels.filter((l) => l.full.toLowerCase().includes(searchFilter.toLowerCase())).slice(0, 50)
     : labels.slice(0, 50);
 
   // Format date for display
@@ -556,15 +557,16 @@ export function Recordings(): JSX.Element {
               <div class="space-y-1">
                 {filteredLabels.map((label) => (
                   <button
-                    key={label}
-                    onClick={() => setNewSpeciesValue(label)}
+                    key={label.full}
+                    onClick={() => setNewSpeciesValue(label.full)}
                     class={`w-full text-left px-3 py-2 rounded-lg text-sm ${
-                      newSpeciesValue === label
+                      newSpeciesValue === label.full
                         ? 'bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300'
                         : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-900 dark:text-white'
                     }`}
                   >
-                    {label}
+                    {label.common_name}{' '}
+                    <span class="italic text-gray-500 dark:text-gray-400">{label.scientific_name}</span>
                   </button>
                 ))}
               </div>

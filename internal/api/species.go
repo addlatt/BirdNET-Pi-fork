@@ -325,23 +325,13 @@ func (h *Handlers) DeleteAllSpeciesDetections(w http.ResponseWriter, r *http.Req
 			dateOnly = dateOnly[:idx]
 		}
 
-		// Build file paths
-		comNamePath := sanitizePathComponent(file.ComName)
-		basePath := filepath.Join(h.dataDir, "By_Date", dateOnly, comNamePath)
-		audioPath := filepath.Join(basePath, file.FileName)
-		spectrogramPath := audioPath + ".png"
-
-		// Track directory for cleanup
-		dirsToClean[basePath] = true
-
-		// Delete audio file
-		if err := os.Remove(audioPath); err == nil {
-			filesDeleted++
-		}
-
-		// Delete spectrogram
-		if err := os.Remove(spectrogramPath); err == nil {
-			filesDeleted++
+		rec := recording{date: dateOnly, comName: file.ComName, fileName: file.FileName}
+		dirsToClean[filepath.Dir(h.audioPath(rec))] = true
+		removed, err := h.removeFiles(rec)
+		filesDeleted += removed
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to delete recordings: "+err.Error())
+			return
 		}
 	}
 
@@ -354,7 +344,7 @@ func (h *Handlers) DeleteAllSpeciesDetections(w http.ResponseWriter, r *http.Req
 	}
 
 	// Delete detections from database
-	result, err := h.db.Queries.DeleteAllDetectionsForSpecies(ctx, name)
+	result, err := h.db.Writer.DeleteAllDetectionsForSpecies(ctx, name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to delete detections from database")
 		return

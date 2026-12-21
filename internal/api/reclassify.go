@@ -2,12 +2,18 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/birdnet-pi/birdnet/internal/locks"
 )
 
 // ReclassifyRequest represents a request to change a detection's identification.
@@ -34,136 +40,106 @@ func (h *Handlers) ReclassifyDetection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate inputs
-	if req.FileName == "" {
-		writeError(w, http.StatusBadRequest, "file_name is required")
+	rec, err := h.findRecording(r.Context(), req.FileName)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Detection not found: "+req.FileName)
 		return
 	}
-	if req.NewIdentity == "" {
-		writeError(w, http.StatusBadRequest, "new_identity is required")
-		return
-	}
-	if !strings.Contains(req.NewIdentity, "_") {
-		writeError(w, http.StatusBadRequest, "new_identity must be in format 'Scientific Name_Common Name'")
-		return
-	}
-
-	// Parse new identity
-	parts := strings.SplitN(req.NewIdentity, "_", 2)
-	newSciName := parts[0]
-	newComName := parts[1]
-
-	// Validate new species exists in labels
-	cfg := h.configMgr.Get()
-	labelsPath := filepath.Join(h.dataDir, "model", "labels.txt")
-	if !h.isValidSpecies(labelsPath, req.NewIdentity) {
-		writeError(w, http.StatusBadRequest, "Species not found in labels file: "+req.NewIdentity)
-		return
-	}
-
-	// Get original detection info from database
-	row := h.db.Conn().QueryRow(`
-		SELECT Sci_Name, Com_Name, Date FROM detections WHERE File_Name = ? LIMIT 1
-	`, req.FileName)
-
-	var oldSciName, oldComName, date string
-	if err := row.Scan(&oldSciName, &oldComName, &date); err != nil {
-		if err == sql.ErrNoRows {
-			writeError(w, http.StatusNotFound, "Detection not found: "+req.FileName)
-			return
-		}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Database error: "+err.Error())
 		return
 	}
-
-	// Check if new name is the same as old
-	if oldComName == newComName {
-		writeJSON(w, http.StatusBadRequest, ReclassifyResponse{
-			Success: false,
-			Message: "New identification is the same as current identification",
-		})
-		return
-	}
-
-	// Sanitize names for filesystem (replace spaces with underscores, remove quotes)
-	oldComNameSafe := sanitizeForFilesystem(oldComName)
-	newComNameSafe := sanitizeForFilesystem(newComName)
-
-	// Generate new filename
-	newFileName := strings.Replace(req.FileName, oldComNameSafe, newComNameSafe, 1)
-
-	// Move files
-	extractedDir := cfg.Extracted
-	if extractedDir == "" {
-		extractedDir = filepath.Join(h.birdsongsDir, "Extracted")
-	}
-
-	oldPath := filepath.Join(extractedDir, "By_Date", date, oldComNameSafe, req.FileName)
-	newDir := filepath.Join(extractedDir, "By_Date", date, newComNameSafe)
-	newPath := filepath.Join(newDir, newFileName)
-
-	// Check if source file exists
-	if _, err := os.Stat(oldPath); os.IsNotExist(err) {
-		writeError(w, http.StatusNotFound, "Audio file not found: "+oldPath)
-		return
-	}
-
-	// Create new directory if needed
-	if err := os.MkdirAll(newDir, 0755); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to create directory: "+err.Error())
-		return
-	}
-
-	// Move audio file
-	if err := os.Rename(oldPath, newPath); err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to move audio file: "+err.Error())
-		return
-	}
-
-	// Move spectrogram PNG if it exists
-	oldPngPath := oldPath + ".png"
-	newPngPath := newPath + ".png"
-	if _, err := os.Stat(oldPngPath); err == nil {
-		os.Rename(oldPngPath, newPngPath) // Ignore errors for PNG
-	}
-
-	// Update database
-	_, err := h.db.Conn().Exec(`
-		UPDATE detections
-		SET Sci_Name = ?, Com_Name = ?, Confidence = 0, File_Name = ?
-		WHERE File_Name = ?
-	`, newSciName, newComName, newFileName, req.FileName)
-
+	updated, status, err := h.reclassify(r.Context(), rec, req.NewIdentity)
 	if err != nil {
-		// Try to rollback file move
-		os.Rename(newPath, oldPath)
-		os.Rename(newPngPath, oldPngPath)
-		writeError(w, http.StatusInternalServerError, "Failed to update database: "+err.Error())
+		writeError(w, status, err.Error())
 		return
 	}
-
-	// Clean up old directory if empty
-	oldDir := filepath.Dir(oldPath)
-	entries, _ := os.ReadDir(oldDir)
-	if len(entries) == 0 {
-		os.Remove(oldDir)
-	}
-
 	writeJSON(w, http.StatusOK, ReclassifyResponse{
 		Success:       true,
 		Message:       "Detection reclassified successfully",
-		OldCommonName: oldComName,
-		NewCommonName: newComName,
-		NewFileName:   newFileName,
+		OldCommonName: rec.comName,
+		NewCommonName: updated.comName,
+		NewFileName:   updated.fileName,
 	})
+}
+
+// reclassify changes a recording to another species: it renames the files,
+// updates the database and keeps any lock. newIdentity is a model label,
+// "Scientific Name_Common Name". On failure it returns an HTTP status, with
+// the files back where they were.
+func (h *Handlers) reclassify(ctx context.Context, rec recording, newIdentity string) (recording, int, error) {
+	sciName, comName, ok := strings.Cut(newIdentity, "_")
+	if !ok || !h.isValidSpecies(h.labelsPath(), newIdentity) {
+		return rec, http.StatusBadRequest, fmt.Errorf("unknown species: %q", newIdentity)
+	}
+	if comName == rec.comName {
+		return rec, http.StatusBadRequest, fmt.Errorf("this is already identified as %s", comName)
+	}
+	updated := recording{
+		date:     rec.date,
+		comName:  comName,
+		fileName: strings.Replace(rec.fileName, sanitizeForFilesystem(rec.comName), sanitizeForFilesystem(comName), 1),
+	}
+
+	from, to := h.audioPath(rec), h.audioPath(updated)
+	if !fileExists(from) {
+		return rec, http.StatusNotFound, fmt.Errorf("the audio for this recording no longer exists")
+	}
+	if fileExists(to) {
+		return rec, http.StatusConflict, fmt.Errorf("a %s recording already exists for that moment", comName)
+	}
+
+	moves := [][2]string{{from, to}, {from + ".png", to + ".png"}, {h.shiftedPath(rec), h.shiftedPath(updated)}}
+	var done [][2]string
+	undo := func() {
+		for _, m := range done {
+			if err := os.Rename(m[1], m[0]); err != nil {
+				log.Printf("Failed to restore %s: %v", m[0], err)
+			}
+		}
+	}
+	for _, m := range moves {
+		if !fileExists(m[0]) {
+			continue
+		}
+		err := os.MkdirAll(filepath.Dir(m[1]), 0755)
+		if err == nil {
+			err = os.Rename(m[0], m[1])
+		}
+		if err != nil {
+			undo()
+			return rec, http.StatusInternalServerError, fmt.Errorf("failed to move files: %w", err)
+		}
+		done = append(done, m)
+	}
+
+	// Confidence 0 marks a manual identification
+	if _, err := h.db.WriteConn().ExecContext(ctx,
+		`UPDATE detections SET Sci_Name = ?, Com_Name = ?, Confidence = 0, File_Name = ? WHERE File_Name = ?`,
+		sciName, comName, updated.fileName, rec.fileName,
+	); err != nil {
+		undo()
+		return rec, http.StatusInternalServerError, fmt.Errorf("failed to update database: %w", err)
+	}
+
+	if err := locks.Rename(h.dataDir, rec.relPath(), updated.relPath()); err != nil {
+		log.Printf("Failed to carry over lock: %v", err)
+	}
+	for _, m := range done {
+		os.Remove(filepath.Dir(m[0])) // only succeeds when empty
+	}
+	return updated, http.StatusOK, nil
+}
+
+// labelsPath returns the model's species list, next to the data directory.
+func (h *Handlers) labelsPath() string {
+	return filepath.Join(filepath.Dir(h.dataDir), "model", "labels.txt")
 }
 
 // GetModelLabels handles GET /api/labels/model requests.
 // Returns all available species from the model's labels.txt file.
 func (h *Handlers) GetModelLabels(w http.ResponseWriter, r *http.Request) {
-	labelsPath := filepath.Join(h.dataDir, "model", "labels.txt")
-
-	file, err := os.Open(labelsPath)
+	file, err := os.Open(h.labelsPath())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to open labels file: "+err.Error())
 		return

@@ -268,7 +268,7 @@ func (h *Handlers) DeleteDetection(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delete the detection
-	err = h.db.Queries.DeleteDetectionByCompositeKey(ctx, db.DeleteDetectionByCompositeKeyParams{
+	err = h.db.Writer.DeleteDetectionByCompositeKey(ctx, db.DeleteDetectionByCompositeKeyParams{
 		Date:    date,
 		Time:    timeParam,
 		SciName: species,
