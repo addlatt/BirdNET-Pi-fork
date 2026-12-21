@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Set up persistent logs and the nightly update job. Safe to re-run.
+# Run on the Pi as the BirdNET user: bash ~/BirdNET-Pi/deployment/install-maintenance.sh
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+LOG=/var/log/birdnet-update.log
+
+echo "Enabling persistent logs (200 MB cap)..."
+sudo install -D -m 644 "$REPO/deployment/journald-persistent.conf" \
+  /etc/systemd/journald.conf.d/50-birdnet-persistent.conf
+sudo mkdir -p /var/log/journal
+sudo systemctl restart systemd-journald
+sudo journalctl --flush
+
+echo "Installing the nightly update job..."
+[ -e "$LOG" ] || sudo install -m 644 -o "$(id -un)" -g "$(id -gn)" /dev/null "$LOG"
+{
+  # Drop the job this replaces and any earlier copy of this one
+  crontab -l 2>/dev/null | grep -vE 'BirdNET-Pi && git pull|^# Pull BirdNET-Pi updates|auto_update\.sh|^# BirdNET-Pi nightly update' || true
+  echo "# BirdNET-Pi nightly update: pull, rebuild what changed, restart"
+  echo "0 3 * * * $REPO/scripts/config/auto_update.sh >> $LOG 2>&1"
+} | crontab -
+
+echo "Done. Update log: $LOG"
