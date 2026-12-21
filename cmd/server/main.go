@@ -71,6 +71,7 @@ func main() {
 
 	// CORS middleware
 	r.Use(corsMiddleware)
+	r.Use(api.RequireSameOrigin)
 
 	// Initialize API handlers
 	handlers := api.NewHandlers(database, hub, memMonitor, mlClient, configMgr, scriptsDir, dataDir, birdsongsDir, homeDir)

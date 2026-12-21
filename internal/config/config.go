@@ -192,18 +192,7 @@ func (m *Manager) SetTimezone(tz string) error {
 		return fmt.Errorf("invalid timezone: %s", tz)
 	}
 
-	// Set via timedatectl
-	if err := exec.Command("sudo", "timedatectl", "set-timezone", tz).Run(); err != nil {
-		return fmt.Errorf("failed to set timezone via timedatectl: %w", err)
-	}
-
-	// Also update /etc/timezone for compatibility
-	if err := exec.Command("sh", "-c", fmt.Sprintf("echo %s | sudo tee /etc/timezone > /dev/null", tz)).Run(); err != nil {
-		// Non-fatal, log but continue
-		fmt.Fprintf(os.Stderr, "warning: failed to update /etc/timezone: %v\n", err)
-	}
-
-	return nil
+	return systemd.SetClock(context.Background(), "set-timezone", tz)
 }
 
 // IsNTPEnabled returns whether NTP is enabled.
@@ -221,7 +210,7 @@ func (m *Manager) SetNTP(enabled bool) error {
 	if enabled {
 		val = "true"
 	}
-	return exec.Command("sudo", "timedatectl", "set-ntp", val).Run()
+	return systemd.SetClock(context.Background(), "set-ntp", val)
 }
 
 // SetManualTime sets the system time manually (only works when NTP is disabled).
@@ -233,7 +222,14 @@ func (m *Manager) SetManualTime(dateStr, timeStr string) error {
 		return fmt.Errorf("invalid date/time format: %w", err)
 	}
 
-	return exec.Command("sudo", "date", "-s", datetime).Run()
+	// Turning NTP off takes a moment, and the clock cannot be set until it is
+	for attempt := 0; ; attempt++ {
+		err = systemd.SetClock(context.Background(), "set-time", datetime)
+		if err == nil || attempt == 4 {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // GetAvailableTimezones returns a list of available timezones.

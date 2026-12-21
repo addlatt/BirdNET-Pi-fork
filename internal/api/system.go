@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 )
 
 // SystemStatusResponse represents the system status.
@@ -219,14 +221,12 @@ func (h *Handlers) Reboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Send response before rebooting
+	// Returns once the request is accepted, before this server is stopped
+	if err := systemd.Reboot(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "rebooting"})
-
-	// Reboot in background after response is sent
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		exec.Command("sudo", "reboot").Run()
-	}()
 }
 
 // Shutdown handles POST /api/system/shutdown requests.
@@ -242,12 +242,10 @@ func (h *Handlers) Shutdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Send response before shutting down
+	// Returns once the request is accepted, before this server is stopped
+	if err := systemd.PowerOff(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "shutting_down"})
-
-	// Shutdown in background after response is sent
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		exec.Command("sudo", "shutdown", "-h", "now").Run()
-	}()
 }

@@ -1,7 +1,25 @@
-// Lets the BirdNET web server start, stop and restart BirdNET services, and
-// nothing else. It cannot use sudo (NoNewPrivileges in birdnet-api.service).
-// Keep the list in sync with internal/systemd/systemd.go.
+// Lets the BirdNET web server control the BirdNET services, restart or shut
+// down the Pi, and set the clock, and nothing else. It cannot use sudo
+// (NoNewPrivileges in birdnet-api.service).
+// Keep the service list in sync with internal/systemd/systemd.go.
 polkit.addRule(function(action, subject) {
+    if (subject.user != "%USER%") {
+        return polkit.Result.NOT_HANDLED;
+    }
+
+    var systemActions = [
+        "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.timedate1.set-timezone",
+        "org.freedesktop.timedate1.set-ntp",
+        "org.freedesktop.timedate1.set-time"
+    ];
+    if (systemActions.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+
     var services = [
         "birdnet-recording.service",
         "birdnet-custom-recording.service",
@@ -13,12 +31,17 @@ polkit.addRule(function(action, subject) {
         "web_terminal.service",
         "icecast2.service"
     ];
-    var verbs = ["start", "stop", "restart"];
-
-    if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        subject.user == "%USER%" &&
-        services.indexOf(action.lookup("unit")) >= 0 &&
-        verbs.indexOf(action.lookup("verb")) >= 0) {
-        return polkit.Result.YES;
+    if (action.id == "org.freedesktop.systemd1.manage-units") {
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        if (services.indexOf(unit) >= 0 && ["start", "stop", "restart"].indexOf(verb) >= 0) {
+            return polkit.Result.YES;
+        }
+        // birdnet-enable@NAME.service and birdnet-disable@NAME.service
+        var helper = /^birdnet-(enable|disable)@(.+)$/.exec(unit);
+        if (helper && services.indexOf(helper[2]) >= 0 && verb == "start") {
+            return polkit.Result.YES;
+        }
     }
+    return polkit.Result.NOT_HANDLED;
 });

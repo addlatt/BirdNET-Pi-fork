@@ -185,7 +185,7 @@ bash ~/BirdNET-Pi/deployment/install-maintenance.sh
 
 - every night at 3 AM, `scripts/config/auto_update.sh` pulls `main`, rebuilds the go binaries and web app if their sources changed, and restarts services. failed builds keep the current version, and unhealthy binaries are rolled back
 - system logs are kept across reboots (200 MB cap)
-- the web app can start, stop and restart the birdnet services (and only those). it has no login by default, so this applies to anyone who can reach the page
+- the web app can start, stop and restart the birdnet services (and only those), restart or shut down the pi, and set its clock. it has no login by default, so this applies to anyone who can reach the page
 
 anything merged to `main` is live on the pi by the next morning. update log: `/var/log/birdnet-update.log`
 

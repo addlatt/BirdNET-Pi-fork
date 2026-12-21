@@ -42,6 +42,17 @@ func TestRestartAllSkipsDisabledAndContinuesPastFailures(t *testing.T) {
 	}
 }
 
+func TestEnableUsesHelperUnit(t *testing.T) {
+	calls := stubSystemctl(t, "")
+	if err := Run(context.Background(), "disable", Recording); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"start birdnet-disable@" + Recording}
+	if got := calls(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestActiveRecorder(t *testing.T) {
 	stubSystemctl(t, "", Recording)
 	if got := ActiveRecorder(context.Background()); got != Recording {

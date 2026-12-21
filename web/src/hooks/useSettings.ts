@@ -28,7 +28,8 @@ async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.error || `HTTP error ${response.status}`);
+    const fieldErrors = errorData.errors?.map((e: ValidationError) => e.message).join('; ');
+    throw new Error(errorData.error || errorData.message || fieldErrors || `HTTP error ${response.status}`);
   }
 
   return response.json() as Promise<T>;
@@ -98,6 +99,17 @@ export async function performServiceAction(
 export async function restartAllServices(): Promise<ServiceActionResponse> {
   return apiFetch<ServiceActionResponse>(`${API_BASE}/services/restart-all`, {
     method: 'POST',
+  });
+}
+
+/**
+ * Restart or shut down the Pi.
+ * POST /api/system/{reboot|shutdown}
+ */
+export async function controlPower(action: 'reboot' | 'shutdown'): Promise<void> {
+  await apiFetch<{ status: string }>(`${API_BASE}/system/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ confirm: true }),
   });
 }
 
