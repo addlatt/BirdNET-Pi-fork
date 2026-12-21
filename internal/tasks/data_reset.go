@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/birdnet-pi/birdnet/internal/config"
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 )
 
 // DataResetTask resets all collected data to start fresh.
@@ -113,14 +113,10 @@ func (t *DataResetTask) Run(ctx context.Context) error {
 }
 
 func (t *DataResetTask) stopServices(ctx context.Context) error {
-	services := []string{
-		"birdnet_recording.service",
-		"birdnet_analysis.service",
-	}
+	services := []string{systemd.ActiveRecorder(ctx), systemd.Analysis}
 
 	for _, svc := range services {
-		cmd := exec.CommandContext(ctx, "sudo", "systemctl", "stop", svc)
-		if err := cmd.Run(); err != nil {
+		if err := systemd.Run(ctx, "stop", svc); err != nil {
 			log.Printf("Data reset: failed to stop %s: %v", svc, err)
 		}
 	}
@@ -232,15 +228,14 @@ func (t *DataResetTask) createBirdDBFile() error {
 
 func (t *DataResetTask) restartServices(ctx context.Context) error {
 	services := []string{
-		"birdnet_recording.service",
-		"birdnet_analysis.service",
-		"chart_viewer.service",
-		"spectrogram_viewer.service",
+		systemd.ActiveRecorder(ctx),
+		systemd.Analysis,
+		systemd.ChartViewer,
+		systemd.Spectrogram,
 	}
 
 	for _, svc := range services {
-		cmd := exec.CommandContext(ctx, "sudo", "systemctl", "restart", svc)
-		if err := cmd.Run(); err != nil {
+		if err := systemd.Run(ctx, "restart", svc); err != nil {
 			log.Printf("Data reset: failed to restart %s: %v", svc, err)
 		}
 	}

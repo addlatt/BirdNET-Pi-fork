@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/birdnet-pi/birdnet/internal/config"
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -57,22 +58,10 @@ func (h *Handlers) ServiceAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Execute systemctl command
-	var cmd *exec.Cmd
-	switch action {
-	case "enable", "disable":
-		// Enable/disable don't need sudo in most cases if using systemd user units
-		// but for system services they do
-		cmd = exec.Command("sudo", "systemctl", action, serviceName)
-	default:
-		cmd = exec.Command("sudo", "systemctl", action, serviceName)
-	}
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
+	if err := systemd.Run(r.Context(), action, serviceName); err != nil {
 		writeJSON(w, http.StatusInternalServerError, config.ServiceActionResponse{
 			Status:  "error",
 			Message: "Failed to " + action + " service: " + err.Error(),
-			Output:  string(output),
 		})
 		return
 	}
@@ -80,12 +69,11 @@ func (h *Handlers) ServiceAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, config.ServiceActionResponse{
 		Status:  "success",
 		Message: "Service " + serviceName + " " + action + " successful",
-		Output:  string(output),
 	})
 }
 
 // RestartAllServices handles POST /api/services/restart-all requests.
-// Restarts all BirdNET-Pi services using the main restart script.
+// Restarts every enabled BirdNET-Pi service.
 func (h *Handlers) RestartAllServices(w http.ResponseWriter, r *http.Request) {
 	if h.configMgr == nil {
 		writeError(w, http.StatusServiceUnavailable, "Configuration manager not available")
@@ -135,7 +123,7 @@ func getServiceStatus(serviceName string) config.ServiceStatus {
 	status.Enabled = strings.TrimSpace(string(enabledOutput)) == "enabled"
 
 	// For recording service, check if there's a backlog
-	if serviceName == "birdnet_recording.service" && status.Status == "active" {
+	if serviceName == systemd.Recording && status.Status == "active" {
 		backlog := getRecordingBacklog()
 		if backlog > 0 {
 			status.Message = strconv.Itoa(backlog) + " files in backlog"

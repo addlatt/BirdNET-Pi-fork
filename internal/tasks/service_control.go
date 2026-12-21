@@ -4,27 +4,18 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"time"
+
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 )
 
 // CoreServices lists the core BirdNET-Pi services.
 var CoreServices = []string{
-	"birdnet_recording.service",
-	"birdnet_analysis.service",
-	"chart_viewer.service",
-	"spectrogram_viewer.service",
-}
-
-// AllServices lists all BirdNET-Pi services.
-var AllServices = []string{
-	"chart_viewer.service",
-	"spectrogram_viewer.service",
-	"icecast2.service",
-	"birdnet_recording.service",
-	"birdnet_analysis.service",
-	"birdnet_log.service",
-	"birdnet_stats.service",
+	systemd.Recording,
+	systemd.CustomRecording,
+	systemd.Analysis,
+	systemd.ChartViewer,
+	systemd.Spectrogram,
 }
 
 // RestartServicesTask restarts all BirdNET-Pi services.
@@ -53,25 +44,15 @@ func (t *RestartServicesTask) Timeout() time.Duration {
 }
 
 func (t *RestartServicesTask) Run(ctx context.Context) error {
-	log.Println("Restart services: stopping recording service first")
-
-	// Stop recording service first
-	if err := stopService(ctx, "birdnet_recording.service"); err != nil {
-		log.Printf("Restart services: warning - failed to stop recording: %v", err)
-	}
-
-	// Restart all services
-	for _, svc := range AllServices {
-		log.Printf("Restart services: restarting %s", svc)
-		if err := restartService(ctx, svc); err != nil {
-			log.Printf("Restart services: warning - failed to restart %s: %v", svc, err)
-		}
+	log.Println("Restart services: restarting enabled services")
+	if err := systemd.RestartAll(ctx); err != nil {
+		log.Printf("Restart services: warning - %v", err)
 	}
 
 	// Wait for analysis service to be running
 	log.Println("Restart services: waiting for analysis service to start")
 	for i := 0; i < 5; i++ {
-		if isServiceActive(ctx, "birdnet_analysis.service") {
+		if systemd.IsActive(ctx, systemd.Analysis) {
 			log.Println("Restart services: analysis service is running")
 			break
 		}
@@ -115,34 +96,17 @@ func (t *StopCoreServicesTask) Run(ctx context.Context) error {
 	log.Println("Stop core services: stopping services")
 
 	for _, svc := range CoreServices {
+		if !systemd.IsActive(ctx, svc) {
+			continue
+		}
 		log.Printf("Stop core services: stopping %s", svc)
-		if err := stopService(ctx, svc); err != nil {
+		if err := systemd.Run(ctx, "stop", svc); err != nil {
 			log.Printf("Stop core services: warning - failed to stop %s: %v", svc, err)
 		}
 	}
 
-	// Also stop custom_recording if it exists
-	stopService(ctx, "custom_recording.service")
-
 	log.Println("Stop core services: completed")
 	return nil
-}
-
-// Helper functions
-
-func stopService(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "sudo", "systemctl", "stop", name)
-	return cmd.Run()
-}
-
-func restartService(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "sudo", "systemctl", "restart", name)
-	return cmd.Run()
-}
-
-func isServiceActive(ctx context.Context, name string) bool {
-	cmd := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", name)
-	return cmd.Run() == nil
 }
 
 // ServiceController provides service control operations.
@@ -171,7 +135,7 @@ func (c *ServiceController) Restart(ctx context.Context, serviceName string) err
 	if !isValidServiceName(serviceName) {
 		return fmt.Errorf("invalid service name: %s", serviceName)
 	}
-	return restartService(ctx, serviceName)
+	return systemd.Run(ctx, "restart", serviceName)
 }
 
 // Stop stops a specific service.
@@ -179,7 +143,7 @@ func (c *ServiceController) Stop(ctx context.Context, serviceName string) error 
 	if !isValidServiceName(serviceName) {
 		return fmt.Errorf("invalid service name: %s", serviceName)
 	}
-	return stopService(ctx, serviceName)
+	return systemd.Run(ctx, "stop", serviceName)
 }
 
 // Start starts a specific service.
@@ -187,27 +151,20 @@ func (c *ServiceController) Start(ctx context.Context, serviceName string) error
 	if !isValidServiceName(serviceName) {
 		return fmt.Errorf("invalid service name: %s", serviceName)
 	}
-	cmd := exec.CommandContext(ctx, "sudo", "systemctl", "start", serviceName)
-	return cmd.Run()
+	return systemd.Run(ctx, "start", serviceName)
 }
 
 // IsActive checks if a service is active.
 func (c *ServiceController) IsActive(ctx context.Context, serviceName string) bool {
-	return isServiceActive(ctx, serviceName)
+	return systemd.IsActive(ctx, serviceName)
 }
 
 func isValidServiceName(name string) bool {
-	validServices := map[string]bool{
-		"birdnet_recording.service":    true,
-		"birdnet_analysis.service":     true,
-		"birdnet_log.service":          true,
-		"birdnet_stats.service":        true,
-		"chart_viewer.service":         true,
-		"spectrogram_viewer.service":   true,
-		"livestream.service":           true,
-		"web_terminal.service":         true,
-		"icecast2.service":             true,
-		"custom_recording.service":     true,
+	switch name {
+	case systemd.Recording, systemd.CustomRecording, systemd.Analysis, systemd.Stats,
+		systemd.ChartViewer, systemd.Spectrogram, systemd.Livestream,
+		systemd.WebTerminal, systemd.Icecast:
+		return true
 	}
-	return validServices[name]
+	return false
 }

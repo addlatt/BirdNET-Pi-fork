@@ -4,6 +4,8 @@ package config
 
 import (
 	"time"
+
+	"github.com/birdnet-pi/birdnet/internal/systemd"
 )
 
 // Config represents the complete BirdNET-Pi configuration.
@@ -258,10 +260,9 @@ var ManagedServices = []struct {
 }{
 	{"livestream.service", "Live Audio Stream"},
 	{"web_terminal.service", "Web Terminal"},
-	{"birdnet_log.service", "BirdNET Log"},
 	{"birdnet_analysis.service", "BirdNET Analysis"},
 	{"birdnet_stats.service", "Streamlit Statistics"},
-	{"birdnet_recording.service", "Recording Service"},
+	{systemd.Recording, "Recording Service"},
 	{"chart_viewer.service", "Chart Viewer"},
 	{"spectrogram_viewer.service", "Spectrogram Viewer"},
 }

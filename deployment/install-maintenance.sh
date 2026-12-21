@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up persistent logs and the nightly update job. Safe to re-run.
+# Set up persistent logs, web service controls and the nightly update job. Safe to re-run.
 # Run on the Pi as the BirdNET user: bash ~/BirdNET-Pi/deployment/install-maintenance.sh
 set -euo pipefail
 
@@ -12,6 +12,10 @@ sudo install -D -m 644 "$REPO/deployment/journald-persistent.conf" \
 sudo mkdir -p /var/log/journal
 sudo systemctl restart systemd-journald
 sudo journalctl --flush
+
+echo "Allowing the web server to control BirdNET services..."
+sed "s/%USER%/$(id -un)/" "$REPO/deployment/birdnet-services.rules" |
+  sudo install -D -m 644 /dev/stdin /etc/polkit-1/rules.d/50-birdnet-services.rules
 
 echo "Installing the nightly update job..."
 [ -e "$LOG" ] || sudo install -m 644 -o "$(id -un)" -g "$(id -gn)" /dev/null "$LOG"

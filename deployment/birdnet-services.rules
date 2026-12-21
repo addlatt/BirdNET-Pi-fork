@@ -1,0 +1,24 @@
+// Lets the BirdNET web server start, stop and restart BirdNET services, and
+// nothing else. It cannot use sudo (NoNewPrivileges in birdnet-api.service).
+// Keep the list in sync with internal/systemd/systemd.go.
+polkit.addRule(function(action, subject) {
+    var services = [
+        "birdnet-recording.service",
+        "birdnet-custom-recording.service",
+        "birdnet_analysis.service",
+        "birdnet_stats.service",
+        "chart_viewer.service",
+        "spectrogram_viewer.service",
+        "livestream.service",
+        "web_terminal.service",
+        "icecast2.service"
+    ];
+    var verbs = ["start", "stop", "restart"];
+
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "%USER%" &&
+        services.indexOf(action.lookup("unit")) >= 0 &&
+        verbs.indexOf(action.lookup("verb")) >= 0) {
+        return polkit.Result.YES;
+    }
+});

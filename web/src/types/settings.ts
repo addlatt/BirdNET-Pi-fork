@@ -409,7 +409,7 @@ export const MANAGED_SERVICES = [
   { name: 'web_terminal.service', displayName: 'Web Terminal' },
   { name: 'birdnet_analysis.service', displayName: 'BirdNET Analysis' },
   { name: 'birdnet_stats.service', displayName: 'Streamlit Statistics' },
-  { name: 'birdnet_recording.service', displayName: 'Recording Service' },
+  { name: 'birdnet-recording.service', displayName: 'Recording Service' },
   { name: 'chart_viewer.service', displayName: 'Chart Viewer' },
   { name: 'spectrogram_viewer.service', displayName: 'Spectrogram Viewer' },
 ] as const;
