@@ -11,6 +11,9 @@
 #   BIRDNET_HOME - Home directory (e.g., "/home/pi")
 
 http:// {
+	# Password, if set with deployment/set-web-password.sh
+	import /etc/caddy/birdnet-auth.caddy*
+
 	# Enable gzip compression for all responses
 	encode gzip
 	# ==========================================================================

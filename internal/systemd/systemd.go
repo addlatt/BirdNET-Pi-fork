@@ -32,9 +32,32 @@ var restartOrder = []string{
 
 // Run performs a systemctl action, such as "restart", on a service.
 func Run(ctx context.Context, action, service string) error {
-	out, err := exec.CommandContext(ctx, "systemctl", "--no-ask-password", action, service).CombinedOutput()
+	if action == "enable" || action == "disable" {
+		// Done by a root helper unit; see deployment/birdnet-enable@.service
+		action, service = "start", "birdnet-"+action+"@"+service
+	}
+	return run(ctx, "systemctl", "--no-ask-password", action, service)
+}
+
+// Reboot restarts the machine.
+func Reboot(ctx context.Context) error {
+	return run(ctx, "systemctl", "--no-ask-password", "reboot")
+}
+
+// PowerOff shuts the machine down.
+func PowerOff(ctx context.Context) error {
+	return run(ctx, "systemctl", "--no-ask-password", "poweroff")
+}
+
+// SetClock runs a timedatectl command, such as "set-timezone".
+func SetClock(ctx context.Context, command, value string) error {
+	return run(ctx, "timedatectl", "--no-ask-password", command, value)
+}
+
+func run(ctx context.Context, name string, args ...string) error {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl %s %s: %w: %s", action, service, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

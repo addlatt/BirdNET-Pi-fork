@@ -37,7 +37,7 @@ interface TextInputProps {
   helpText?: string;
   error?: string;
   disabled?: boolean;
-  type?: 'text' | 'password' | 'email' | 'url';
+  type?: 'text' | 'password' | 'email' | 'url' | 'datetime-local';
   required?: boolean;
 }
 

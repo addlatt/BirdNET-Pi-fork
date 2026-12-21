@@ -31,6 +31,7 @@ export function Settings(): JSX.Element {
     appriseConfig,
     appriseBody,
     timezone,
+    ntpEnabled,
     availableTimezones,
     availableLanguages,
     loading,
@@ -49,6 +50,8 @@ export function Settings(): JSX.Element {
   const [localAppriseConfig, setLocalAppriseConfig] = useState('');
   const [localAppriseBody, setLocalAppriseBody] = useState('');
   const [localTimezone, setLocalTimezone] = useState('');
+  const [localNtp, setLocalNtp] = useState(true);
+  const [manualDateTime, setManualDateTime] = useState('');
   const [hasChanges, setHasChanges] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
 
@@ -83,9 +86,11 @@ export function Settings(): JSX.Element {
       setLocalAppriseConfig(appriseConfig);
       setLocalAppriseBody(appriseBody);
       setLocalTimezone(timezone);
+      setLocalNtp(ntpEnabled);
+      setManualDateTime('');
       setHasChanges(false);
     }
-  }, [config, appriseConfig, appriseBody, timezone]);
+  }, [config, appriseConfig, appriseBody, timezone, ntpEnabled]);
 
   // Update a form field
   const updateField = useCallback(<K extends keyof ConfigUpdate>(key: K, value: ConfigUpdate[K]) => {
@@ -105,7 +110,11 @@ export function Settings(): JSX.Element {
       apprise_config: localAppriseConfig !== appriseConfig ? localAppriseConfig : undefined,
       apprise_body: localAppriseBody !== appriseBody ? localAppriseBody : undefined,
       timezone: localTimezone !== timezone ? localTimezone : undefined,
+      use_ntp: localNtp !== ntpEnabled ? localNtp : undefined,
     };
+    if (!localNtp && manualDateTime) {
+      [update.manual_date, update.manual_time] = manualDateTime.split('T');
+    }
 
     const success = await save(update);
     if (success) {
@@ -113,7 +122,7 @@ export function Settings(): JSX.Element {
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 5000);
     }
-  }, [formData, localAppriseConfig, localAppriseBody, localTimezone, appriseConfig, appriseBody, timezone, save, clearErrors]);
+  }, [formData, localAppriseConfig, localAppriseBody, localTimezone, localNtp, manualDateTime, appriseConfig, appriseBody, timezone, ntpEnabled, save, clearErrors]);
 
   // Build select options
   const modelOptions = AVAILABLE_MODELS.map((m) => ({ value: m, label: m }));
@@ -227,8 +236,25 @@ export function Settings(): JSX.Element {
           value={localTimezone}
           onChange={(v) => { setLocalTimezone(v); setHasChanges(true); }}
           options={timezoneOptions}
-          helpText="System timezone for scheduling"
+          helpText="After changing this, restart the Pi from the Services page so everything uses the new time"
+          error={getError('timezone')}
         />
+        <CheckboxInput
+          label="Set the clock automatically"
+          value={localNtp ? 1 : 0}
+          onChange={(v) => { setLocalNtp(v === 1); setHasChanges(true); }}
+          helpText="Recommended. Keeps detection times accurate using internet time."
+        />
+        {!localNtp && (
+          <TextInput
+            label="Date and time"
+            type="datetime-local"
+            value={manualDateTime}
+            onChange={(v) => { setManualDateTime(v); setHasChanges(true); }}
+            helpText="Leave empty to keep the current time"
+            error={getError('manual_time') || getError('use_ntp')}
+          />
+        )}
       </FormSection>
 
       {/* BirdNET Model */}

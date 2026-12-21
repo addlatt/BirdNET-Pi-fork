@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
-import { useCallback } from 'preact/hooks';
-import { useServices } from '../hooks/useSettings';
+import { useCallback, useState } from 'preact/hooks';
+import { controlPower, useServices } from '../hooks/useSettings';
 import type { ServiceStatus, ServiceAction } from '../types/settings';
 import { AlertMessage } from './settings/FormInputs';
 
@@ -228,6 +228,8 @@ export function ServiceControls(): JSX.Element {
         </ul>
       </div>
 
+      <PowerControls />
+
       {/* Help Text */}
       <div class="mt-6 p-4 bg-blue-50 dark:bg-blue-900/30 rounded-lg border border-blue-200 dark:border-blue-700">
         <h4 class="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">
@@ -269,6 +271,58 @@ export function ServiceControls(): JSX.Element {
             Advanced Settings
           </a>
         </p>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// PowerControls Component
+// =============================================================================
+
+const POWER_ACTIONS = {
+  reboot: {
+    confirm: 'Restart the Pi? Recording stops for a minute or two.',
+    done: 'The Pi is restarting. Reload this page in a minute or two.',
+  },
+  shutdown: {
+    confirm: 'Shut down the Pi? Recording stops, and you will need to be at the Pi to turn it back on.',
+    done: 'The Pi is shutting down. Wait for its light to turn red before unplugging it.',
+  },
+};
+
+function PowerControls(): JSX.Element {
+  const [pending, setPending] = useState<keyof typeof POWER_ACTIONS | null>(null);
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handlePower = async (action: keyof typeof POWER_ACTIONS) => {
+    if (!confirm(POWER_ACTIONS[action].confirm)) return;
+    setPending(action);
+    setMessage(null);
+    try {
+      await controlPower(action);
+      setMessage({ type: 'success', text: POWER_ACTIONS[action].done });
+    } catch (err) {
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : `Failed to ${action}` });
+    }
+    setPending(null);
+  };
+
+  return (
+    <div class="mt-6 p-4 bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700">
+      {message && (
+        <AlertMessage type={message.type} message={message.text} onDismiss={() => setMessage(null)} />
+      )}
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Raspberry Pi</h2>
+        <div class="flex gap-2">
+          <ServiceButton onClick={() => handlePower('reboot')} loading={pending === 'reboot'} variant="secondary">
+            Restart Pi
+          </ServiceButton>
+          <ServiceButton onClick={() => handlePower('shutdown')} loading={pending === 'shutdown'} variant="danger">
+            Shut Down Pi
+          </ServiceButton>
+        </div>
       </div>
     </div>
   );

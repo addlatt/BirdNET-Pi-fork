@@ -1,0 +1,9 @@
+# Lets the web server disable one BirdNET service at boot. polkit cannot limit the
+# general permission to specific services, so birdnet-services.rules allows
+# starting this helper for the listed services only.
+[Unit]
+Description=Disable %i.service at boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl disable %i.service
